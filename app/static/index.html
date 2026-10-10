@@ -143,7 +143,7 @@ async function ask(question) {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.detail || "エラーが発生しました");
-    thinking.textContent = body.answer;
+    thinking.innerHTML = renderAnswer(body.answer);
     if (body.sources.length) {
       const items = body.sources.map(s =>
         `<li>【${s.ref}】<span class="loc">${esc(s.doc)} / ${esc(s.location)}</span>
@@ -171,6 +171,11 @@ function addMsg(role, text) {
 function showError(message) {
   $("#error").textContent = message;
   $("#error").classList.toggle("hidden", !message);
+}
+
+// 回答の Markdown のうち太字（**…**）だけを表示に反映する。先に全体をエスケープするので HTML は入らない
+function renderAnswer(text) {
+  return esc(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
 }
 
 function esc(s) {
