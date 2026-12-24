@@ -29,7 +29,16 @@ LangChain等のフレームワークやベクトルDBを安易に足さない（
 ```bash
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8124   # http://localhost:8124
-python tests/test_rag.py                    # テスト（APIキー不要）
+python -m pytest tests/ -q                   # テスト（APIキー不要。pytest は別途入れる）
+```
+
+## 依存ライブラリ
+
+- 直接使うものは `requirements.in` に書き、`requirements.txt` は下のコマンドで作る（全依存を `==` で固定。手で編集しない）
+- 版を上げるときは `--upgrade` を付けて作り直し、テストを通してから公開する
+
+```bash
+uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt
 ```
 
 ## デプロイ

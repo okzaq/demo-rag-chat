@@ -70,6 +70,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 ```bash
 python tests/test_rag.py
+python tests/test_api.py
 ```
 
 ## サンプルドキュメントについて
