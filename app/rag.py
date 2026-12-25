@@ -8,11 +8,14 @@ ANTHROPIC_API_KEY 未設定の環境ではモック回答で動作する。
 
 from __future__ import annotations
 
+import logging
 import os
 
 import anthropic
 
 from .chunking import Chunk
+
+logger = logging.getLogger(__name__)
 
 # デモ用途のためコスト最優先で Haiku を使用
 MODEL = "claude-haiku-4-5"
@@ -30,6 +33,10 @@ SYSTEM_PROMPT = """\
 """
 
 
+class AnswerError(Exception):
+    """AIの回答を得られなかった（混雑・設定の誤り・空の回答など）。"""
+
+
 def _format_context(hits: list[tuple[Chunk, float]]) -> str:
     blocks = []
     for i, (chunk, _score) in enumerate(hits, start=1):
@@ -38,7 +45,7 @@ def _format_context(hits: list[tuple[Chunk, float]]) -> str:
 
 
 def generate_answer(question: str, hits: list[tuple[Chunk, float]]) -> tuple[str, bool]:
-    """回答テキストと (AIを使ったか) を返す。"""
+    """回答テキストと (AIを使ったか) を返す。回答を得られなければ AnswerError。"""
     if not hits:
         return "関連する記述がドキュメント内に見つかりませんでした。質問の言い換えをお試しください。", False
 
@@ -57,17 +64,24 @@ def generate_answer(question: str, hits: list[tuple[Chunk, float]]) -> tuple[str
     client = anthropic.Anthropic(
         default_headers={"anthropic-workspace-id": workspace_id} if workspace_id else None,
     )
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=2000,
-        system=SYSTEM_PROMPT,
-        messages=[{
-            "role": "user",
-            "content": (
-                f"# 参照抜粋\n\n{_format_context(hits)}\n\n"
-                f"# 質問\n\n{question}"
-            ),
-        }],
-    )
-    answer = "".join(block.text for block in response.content if block.type == "text")
-    return answer.strip(), True
+    try:
+        response = client.messages.create(
+            model=MODEL,
+            max_tokens=2000,
+            system=SYSTEM_PROMPT,
+            messages=[{
+                "role": "user",
+                "content": (
+                    f"# 参照抜粋\n\n{_format_context(hits)}\n\n"
+                    f"# 質問\n\n{question}"
+                ),
+            }],
+        )
+    except anthropic.APIError as exc:
+        logger.exception("回答の生成に失敗")
+        raise AnswerError from exc
+    answer = "".join(block.text for block in response.content if block.type == "text").strip()
+    if not answer:
+        logger.error("回答が空: stop_reason=%s", response.stop_reason)
+        raise AnswerError
+    return answer, True

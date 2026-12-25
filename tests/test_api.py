@@ -3,6 +3,7 @@
 Claude API は手元の偽サーバーで置き換えるため、外部通信も課金も発生しない。
 """
 
+import io
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from pypdf import PdfReader, PdfWriter  # noqa: E402
 
 from app.main import MAX_PDF_BYTES, app  # noqa: E402
 
@@ -31,7 +33,7 @@ def _without_api_key():
 
 
 @contextmanager
-def _fake_claude(text: str):
+def _fake_claude(text: str, status: int = 200):
     """指定した本文を返す偽の Claude API。受け取ったリクエストのリストを渡す。"""
     received: list[dict] = []
 
@@ -49,7 +51,7 @@ def _fake_claude(text: str):
                 "stop_sequence": None,
                 "usage": {"input_tokens": 1, "output_tokens": 1},
             }).encode()
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(payload)))
             self.end_headers()
@@ -96,6 +98,16 @@ def test_upload_rejects_invalid_pdf():
     assert _upload(b"a" * (MAX_PDF_BYTES + 1)).status_code == 400
 
 
+def test_upload_rejects_password_protected_pdf():
+    writer = PdfWriter(clone_from=PdfReader(SAMPLE_PDF))
+    writer.encrypt("secret", algorithm="RC4-128")
+    protected = io.BytesIO()
+    writer.write(protected)
+    response = _upload(protected.getvalue())
+    assert response.status_code == 400
+    assert "パスワード付き" in response.json()["detail"]
+
+
 def test_ask_without_api_key():
     with _without_api_key():
         body = client.post("/api/ask", json={"question": "保証期間は何年ですか"}).json()
@@ -112,6 +124,15 @@ def test_ask_answered_by_claude_with_uploaded_pdf():
     assert body["answer"] == "1年です【1】"
     assert "架空製品の保証期間は1年" in received[0]["messages"][0]["content"]
     assert received[0]["model"] == "claude-haiku-4-5"
+
+
+def test_ask_reports_failure_in_japanese():
+    # 401=APIのエラー、200=空の回答が返った場合
+    for status in (401, 200):
+        with _fake_claude("", status):
+            response = client.post("/api/ask", json={"question": "保証期間は何年ですか"})
+        assert response.status_code == 503
+        assert "生成できませんでした" in response.json()["detail"]
 
 
 if __name__ == "__main__":

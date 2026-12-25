@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from pypdf import PdfReader
 
 from .chunking import Chunk, chunk_markdown, chunk_pdf_pages
-from .rag import generate_answer
+from .rag import AnswerError, generate_answer
 from .search import BM25Index
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -101,7 +101,13 @@ def ask(request: Request, body: AskRequest) -> JSONResponse:
         index = _builtin_index
 
     hits = index.search(body.question, top_k=TOP_K)
-    answer, ai_used = generate_answer(body.question, hits)
+    try:
+        answer, ai_used = generate_answer(body.question, hits)
+    except AnswerError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="AIの回答を生成できませんでした。時間をおいて、もう一度お試しください。",
+        ) from exc
 
     return JSONResponse({
         "answer": answer,
@@ -127,12 +133,19 @@ async def upload_pdf(request: Request, file: UploadFile) -> JSONResponse:
         raise HTTPException(status_code=400, detail="PDFのサイズ上限は2MBです")
     try:
         reader = PdfReader(io.BytesIO(raw))
+        page_count = len(reader.pages)  # パスワード付きのPDFはここで例外になる
+        # 上限を超えるPDFは、本文を読まずに下で断る
+        pages = [
+            (page.extract_text() or "") for page in reader.pages
+        ] if page_count <= MAX_PDF_PAGES else []
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="PDFとして読み込めませんでした") from exc
-    if len(reader.pages) > MAX_PDF_PAGES:
+        raise HTTPException(
+            status_code=400,
+            detail="PDFとして読み込めませんでした（パスワード付き・破損したPDFは非対応です）",
+        ) from exc
+    if page_count > MAX_PDF_PAGES:
         raise HTTPException(status_code=400, detail=f"ページ数の上限は{MAX_PDF_PAGES}ページです")
 
-    pages = [(page.extract_text() or "") for page in reader.pages]
     doc_name = (file.filename or "アップロードPDF").rsplit(".", 1)[0]
     chunks = chunk_pdf_pages(doc_name, pages)[:MAX_EXTRA_CHUNKS]
     if not chunks:
@@ -142,6 +155,6 @@ async def upload_pdf(request: Request, file: UploadFile) -> JSONResponse:
         )
     return JSONResponse({
         "doc": doc_name,
-        "pages": len(reader.pages),
+        "pages": page_count,
         "chunks": [c.to_dict() for c in chunks],
     })

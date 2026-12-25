@@ -94,6 +94,15 @@
 const $ = (sel) => document.querySelector(sel);
 let extraChunks = [];   // アップロードPDFのチャンク（クライアント側で保持するステートレス設計）
 
+const MAX_EXTRA_CHUNKS = 400;  // サーバー側（app/main.py）の上限と合わせる
+
+// 失敗したときは、理由が読める日本語のエラーにする（時間切れなどでJSON以外が返ることがある）
+async function readBody(res, fallback) {
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw new Error(typeof body?.detail === "string" ? body.detail : fallback);
+  return body;
+}
+
 async function loadDocs() {
   const res = await fetch("/api/docs");
   const docs = await res.json();
@@ -114,8 +123,10 @@ async function uploadPdf(e) {
   showError("");
   try {
     const res = await fetch("/api/upload-pdf", { method: "POST", body: form });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || "アップロードに失敗しました");
+    const body = await readBody(res, "アップロードに失敗しました。時間をおいて、もう一度お試しください。");
+    if (extraChunks.length + body.chunks.length > MAX_EXTRA_CHUNKS) {
+      throw new Error(`追加できるPDFは、合計${MAX_EXTRA_CHUNKS}チャンクまでです（このPDFは追加していません）`);
+    }
     extraChunks = extraChunks.concat(body.chunks);
     $("#docs").querySelector(".file-label").insertAdjacentHTML("beforebegin",
       `<span class="chip uploaded">${esc(body.doc)}（${body.chunks.length}チャンク）</span>`);
@@ -141,8 +152,7 @@ async function ask(question) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, extra_chunks: extraChunks }),
     });
-    const body = await res.json();
-    if (!res.ok) throw new Error(body.detail || "エラーが発生しました");
+    const body = await readBody(res, "回答を取得できませんでした。時間をおいて、もう一度お試しください。");
     thinking.innerHTML = renderAnswer(body.answer);
     if (body.sources.length) {
       const items = body.sources.map(s =>
