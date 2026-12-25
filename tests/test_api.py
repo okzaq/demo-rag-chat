@@ -33,7 +33,7 @@ def _without_api_key():
 
 
 @contextmanager
-def _fake_claude(text: str, status: int = 200):
+def _fake_claude(text: str, status: int = 200, stop_reason: str = "end_turn"):
     """指定した本文を返す偽の Claude API。受け取ったリクエストのリストを渡す。"""
     received: list[dict] = []
 
@@ -46,8 +46,11 @@ def _fake_claude(text: str, status: int = 200):
                 "type": "message",
                 "role": "assistant",
                 "model": body["model"],
-                "content": [{"type": "text", "text": text}],
-                "stop_reason": "end_turn",
+                "content": [
+                    {"type": "thinking", "thinking": "", "signature": "test"},
+                    {"type": "text", "text": text},
+                ],
+                "stop_reason": stop_reason,
                 "stop_sequence": None,
                 "usage": {"input_tokens": 1, "output_tokens": 1},
             }).encode()
@@ -123,13 +126,18 @@ def test_ask_answered_by_claude_with_uploaded_pdf():
     assert body["ai_used"] is True
     assert body["answer"] == "1年です【1】"
     assert "架空製品の保証期間は1年" in received[0]["messages"][0]["content"]
-    assert received[0]["model"] == "claude-haiku-4-5"
+    assert received[0]["model"] == "claude-haiku-5-5"
 
 
 def test_ask_reports_failure_in_japanese():
-    # 401=APIのエラー、200=空の回答が返った場合
-    for status in (401, 200):
-        with _fake_claude("", status):
+    # APIのエラー・空の回答・回答の途中切れ・AIが回答を断った場合
+    for answer, status, stop_reason in (
+        ("", 401, "end_turn"),
+        ("", 200, "end_turn"),
+        ("保証期間は1年です。ただし", 200, "max_tokens"),
+        ("保証期間は", 200, "refusal"),
+    ):
+        with _fake_claude(answer, status, stop_reason):
             response = client.post("/api/ask", json={"question": "保証期間は何年ですか"})
         assert response.status_code == 503
         assert "生成できませんでした" in response.json()["detail"]

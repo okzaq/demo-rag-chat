@@ -18,7 +18,9 @@ from .chunking import Chunk
 logger = logging.getLogger(__name__)
 
 # デモ用途のためコスト最優先で Haiku を使用
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-haiku-5-5"
+EFFORT = "medium"        # AIがどれだけ考えてから答えるか
+MAX_OUTPUT_TOKENS = 4000  # 考える分も含む上限
 
 SYSTEM_PROMPT = """\
 あなたは社内ドキュメント検索アシスタントです。
@@ -34,7 +36,7 @@ SYSTEM_PROMPT = """\
 
 
 class AnswerError(Exception):
-    """AIの回答を得られなかった（混雑・設定の誤り・空の回答など）。"""
+    """AIの回答を得られなかった（混雑・設定の誤り・途中で切れた回答・回答の拒否など）。"""
 
 
 def _format_context(hits: list[tuple[Chunk, float]]) -> str:
@@ -67,7 +69,8 @@ def generate_answer(question: str, hits: list[tuple[Chunk, float]]) -> tuple[str
     try:
         response = client.messages.create(
             model=MODEL,
-            max_tokens=2000,
+            max_tokens=MAX_OUTPUT_TOKENS,
+            output_config={"effort": EFFORT},
             system=SYSTEM_PROMPT,
             messages=[{
                 "role": "user",
@@ -81,7 +84,8 @@ def generate_answer(question: str, hits: list[tuple[Chunk, float]]) -> tuple[str
         logger.exception("回答の生成に失敗")
         raise AnswerError from exc
     answer = "".join(block.text for block in response.content if block.type == "text").strip()
-    if not answer:
-        logger.error("回答が空: stop_reason=%s", response.stop_reason)
+    # 途中で切れた回答は、条件や例外が抜けて誤解を招くため表示しない
+    if response.stop_reason != "end_turn" or not answer:
+        logger.error("回答が不完全: stop_reason=%s", response.stop_reason)
         raise AnswerError
     return answer, True

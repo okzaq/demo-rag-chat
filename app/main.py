@@ -106,7 +106,7 @@ def ask(request: Request, body: AskRequest) -> JSONResponse:
     except AnswerError as exc:
         raise HTTPException(
             status_code=503,
-            detail="AIの回答を生成できませんでした。時間をおいて、もう一度お試しください。",
+            detail="AIの回答を生成できませんでした。時間をおくか、質問を言い換えて、もう一度お試しください。",
         ) from exc
 
     return JSONResponse({
